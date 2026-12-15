@@ -1,0 +1,7 @@
+pandapower>=2.14
+numpy
+pandas
+scipy
+scikit-learn
+plotly
+streamlit
