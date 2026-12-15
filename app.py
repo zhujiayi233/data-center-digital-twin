@@ -62,9 +62,11 @@ def snapshot(row: pd.Series) -> dict:
 
 
 def style(fig: go.Figure, height=300, **kw) -> go.Figure:
-    top = 72 if "title" in kw else 36
+    subplot_titles = bool(fig.layout.annotations)          # make_subplots 的子图标题
+    top = 80 if ("title" in kw or subplot_titles) else 36
+    legend_y = 1.06 if subplot_titles else 1.02
     layout = dict(height=height, margin=dict(l=10, r=10, t=top, b=10), plot_bgcolor="white",
-                  legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0), hovermode="x unified")
+                  legend=dict(orientation="h", yanchor="bottom", y=legend_y, x=0), hovermode="x unified")
     fig.update_layout(**{**layout, **kw})
     fig.update_xaxes(showgrid=True, gridcolor="#eee")
     fig.update_yaxes(showgrid=True, gridcolor="#eee")
@@ -82,8 +84,11 @@ ts, fc, bt, imp, metrics = data
 hist_end = fc.index[0]
 hist = ts[ts.index < hist_end]
 
-tab1, tab2, tab3, tab4, tab5 = st.tabs(["① 实时状态", "② 负载与 AI 波动", "③ 24 小时预测",
-                                        "④ What-if 故障仿真", "ℹ️ 模型说明"])
+TAB_NAMES = ["① 实时状态", "② 负载与 AI 波动", "③ 24 小时预测", "④ What-if 故障仿真", "ℹ️ 模型说明"]
+TAB_KEYS = ["live", "load", "forecast", "whatif", "about"]   # 网址参数 ?tab=whatif 可直接打开某一页
+_q_tab = st.query_params.get("tab")
+tab1, tab2, tab3, tab4, tab5 = st.tabs(
+    TAB_NAMES, default=TAB_NAMES[TAB_KEYS.index(_q_tab)] if _q_tab in TAB_KEYS else None)
 
 # ================================================================ ① 实时状态
 with tab1:
@@ -312,7 +317,9 @@ with tab4:
         st.plotly_chart(style(fig, 640), width="stretch")
 
     st.markdown("#### 关键时刻的单线图")
-    snap_key = st.radio("选择时刻", list(snaps), horizontal=True,
+    _q_snap = st.query_params.get("snap")   # 网址参数 ?snap=1 选第 2 个时刻
+    snap_idx = int(_q_snap) if _q_snap and _q_snap.isdigit() and int(_q_snap) < len(snaps) else 0
+    snap_key = st.radio("选择时刻", list(snaps), horizontal=True, index=snap_idx,
                         format_func=lambda k: f"{k}（t = {snaps[k]['t_min']:.1f} min）")
     sn = snaps[snap_key]
     st.plotly_chart(draw_sld(sn, height=540, chiller_status=sn["chillers"]), width="stretch",
@@ -321,4 +328,4 @@ with tab4:
 
 # ================================================================ ⑤ 说明
 with tab5:
-    st.markdown((Path(__file__).parent / "README.md").read_text(encoding="utf-8").split("<!-- app -->")[-1])
+    st.markdown((Path(__file__).parent / "README.zh-CN.md").read_text(encoding="utf-8").split("<!-- app -->")[-1])

@@ -1,96 +1,205 @@
-# 迷你数据中心数字孪生（Mini Data Center Digital Twin）
+# Data Center Digital Twin
 
-一个 1.2 MW（IT 设计负载）数据中心的数字孪生原型。电气、热、IT 负载放在同一个模型里联合仿真，
-并用机器学习做日前预测，用 What-if 仿真评估故障影响。
+**A mini digital twin of a 1.2 MW data center: the electrical, thermal and IT layers are simulated together in one model.**
+It runs a 2N power system in pandapower, a lumped RC thermal model of the data hall with N+1 chillers, synthetic
+enterprise and AI-training workloads, an ML day-ahead forecast of IT load and PUE, and coupled what-if fault simulations.
+Results are shown in an interactive Streamlit dashboard.
 
-## 快速开始
+[中文说明 / Chinese README](README.zh-CN.md)
 
-```powershell
-python -m venv .venv
-.venv\Scripts\pip install -r requirements.txt
-.venv\Scripts\python build_data.py        # 生成 61 天数据 + 训练预测模型（约 40 秒）
-.venv\Scripts\streamlit run app.py         # 打开看板 http://localhost:8501
+![Single-line diagram during an A-side failure: the B side carries the full IT load while the chillers on MECH-A restart](docs/images/sld_failover.png)
+
+*Live single-line diagram during an **A-side failure**: MSB-A is de-energised (grey), and the dual-corded IT load
+(1,100 kW) transfers to UPS-B, which reaches 75% load. The ATS moves MECH-A onto the B side, but chillers CH-1 and CH-3 are
+still restarting (red), and CH-2 is out for maintenance.*
+
+---
+
+## Why this project
+
+The power and cooling of a data center are tightly coupled. More IT load means more heat, more heat means more chiller
+power, and an electrical fault can switch chillers off and let the room heat up. Most tools look at only one side:
+electrical studies (ETAP, PowerFactory) or thermal studies (CFD). This project links both sides in one loop, so a
+question such as *"what happens if the A side fails while a chiller is under maintenance?"* gets a single answer
+that includes both the electrical and the thermal result.
+
+## Key results
+
+All what-if scenarios below use an IT load of 1,100 kW at 44 °C ambient (UAE summer). The event happens at t = 10 min.
+
+| Scenario | Peak room temp | Time above 27 °C | Worst equipment loading | IT load lost | Verdict |
+|---|---|---|---|---|---|
+| Normal operation | 24.0 °C | 0 min | TX-A 40% | 0 kW | Safe |
+| A-side failure (MSB-A / UPS-A) | 25.6 °C | 0 min | TX-B 84%, UPS-B 76% | 0 kW | Safe |
+| Chiller CH-1 trips | 24.0 °C | 0 min | TX-A 40% | 0 kW | Safe |
+| **A-side failure while CH-2 is under maintenance** | **28.5 °C** | **11 min** | TX-B 77%, UPS-B 76% | 0 kW | **Warning** |
+| Utility A outage → genset A picks up | 25.6 °C | 0 min | TX-A 40% | 0 kW | Safe |
+
+**Insight:** the electrical design is fully 2N, and the IT load never loses power. But both remaining chillers are fed
+from the A-side mechanical board. They need about 5 minutes to restart after the ATS transfer, and the room has **no
+chiller cooling for about 5 minutes**, so it exceeds the ASHRAE recommended inlet limit of 27 °C. In the dashboard you
+can test three fixes: rebalance chiller feeds between A and B, add a chilled-water buffer tank, or specify fast-restart
+chillers.
+
+**Day-ahead forecast** (7-day rolling backtest; each day is forecast using only the data available before it):
+
+| Target | Model MAPE | Seasonal-naive MAPE | Model MAE |
+|---|---|---|---|
+| IT load | **4.0%** | 10.1% | 37 kW (naive 97 kW) |
+| PUE | **0.52%** | 1.32% | 0.008 |
+
+The P10–P90 prediction interval covers 78% of actual values (the target is 80%). The most important feature is the
+**AI job scheduler's planned power**. This shows that a digital twin becomes more useful when IT-side data (workload
+scheduling) is connected to facility-side data (power and cooling).
+
+## Dashboard
+
+| What-if: coupled electrical and thermal response | Live state and 7-day history |
+|---|---|
+| ![What-if charts](docs/images/whatif.png) | ![Live state](docs/images/live.png) |
+
+| Day-ahead forecast with uncertainty band | IT load mix and AI-training power oscillation |
+|---|---|
+| ![Forecast](docs/images/forecast.png) | ![Load](docs/images/load.png) |
+
+The dashboard UI is currently in Chinese. Tabs can be opened directly with a URL parameter, for example `?tab=whatif`
+(`live`, `load`, `forecast`, `whatif`, `about`).
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Data["Physical layer (simulated)"]
+        W[UAE summer weather<br/>+ forecast error]
+        L[IT load<br/>enterprise + AI training jobs]
+    end
+    subgraph Models["Model layer"]
+        T[RC thermal model<br/>air / racks / chilled water<br/>N+1 chillers]
+        E[pandapower 2N load flow<br/>TX, UPS, busway, genset, ATS]
+        F[ML day-ahead forecast<br/>IT load → PUE]
+    end
+    subgraph App["Application layer (Streamlit)"]
+        D1[Live state replay]
+        D2[24 h forecast]
+        D3[What-if fault simulation]
+    end
+    W --> T
+    L --> T
+    T -- chiller power --> E
+    E -- feeder outage → chillers off --> T
+    E --> F
+    L --> F
+    E --> D1
+    T --> D1
+    F --> D2
+    T --> D3
+    E --> D3
 ```
 
-## 项目结构
+## Models
+
+### Electrical: 2N power system (pandapower)
+
+| Element | Rating |
+|---|---|
+| Utility A / B | 11 kV, independent feeds |
+| Transformers TX-A / TX-B | 11/0.415 kV, 2.5 MVA, Uk 6% |
+| UPS-A / UPS-B | 1,500 kVA each (each side can carry 100% of the IT design load), ~96% efficiency at full load |
+| Busway | 50 m, 2,500 A |
+| Gensets A / B | 2,000 kVA, close onto the bus ~15 s after a utility loss |
+| Mechanical boards MECH-A / B | each with an ATS that transfers to the other side on loss of supply |
+| Chillers | 3 × 800 kW (N+1); CH-1 and CH-3 on MECH-A, CH-2 on MECH-B |
+
+- IT equipment is dual-corded: each side normally carries 50% of the load, and the surviving side carries 100% after
+  a failure.
+- pandapower has no UPS element, so each UPS is modelled as a low-impedance 1:1 transformer (its no-load and copper
+  losses stand for the UPS fixed and quadratic losses) plus a linear-loss load. When the UPS input is lost, the UPS
+  is taken out of service and a battery source feeds its output bus.
+- **PUE is computed from the load flow**: (utility + genset power) / IT power actually supplied. Transformer, UPS and
+  busway losses are therefore calculated, not assumed.
+
+### Thermal: 3-node RC network
+
+```
+ IT heat + fan heat                          pump heat
+        │                                        │
+        ▼        UA_coil (CRAH)                  ▼          chiller
+T_out ─R_env─▶ [ T_air ] ──────────────────▶ [ T_chw ] ──────────▶ ambient
+                  │                          chilled water, 15 m³
+             UA_air_mass
+                  │
+              [ T_mass ]  racks / IT equipment / structure
+```
+
+- Each node obeys C·dT/dt = Σ heat in − Σ heat out, integrated with forward Euler (5–20 s steps).
+- CRAH units keep the room at or above 22 °C. Chillers hold the chilled water at 12 °C with proportional control.
+- Air-cooled chillers are derated in UAE heat: capacity falls 1%/K and COP falls 2.5%/K above 35 °C ambient.
+- When the chillers stop, the chilled-water loop warms up, the CRAH coils lose capacity, and the room temperature
+  rises. The size of the loop sets how long the room can ride through the outage.
+
+### Workload
+
+- **Enterprise / cloud:** about 420 kW, with a daily cycle and a weekend effect (Saturday and Sunday in the UAE).
+- **AI training cluster (700 kW):** a FIFO job-queue simulation with Poisson arrivals and log-normal durations.
+  Idle GPUs still draw about 15% of full power.
+- **Second-level oscillation:** synchronous training alternates between compute and communication phases every few
+  seconds, and checkpoints cause sudden drops. The dashboard shows how much a battery or supercapacitor buffer
+  (first-order low-pass filter) smooths what the grid sees.
+
+### Forecast
+
+Gradient-boosted trees (scikit-learn), issued at midnight for the next 24 hours, using only the information available
+at that time: lag features of 24 h or more, the previous day's mean, the weather forecast, and the AI scheduler's plan.
+A second model predicts PUE from the *forecast* load, so the load error carries through to the PUE forecast as it would
+in operation. Quantile models give the P10–P90 band.
+
+## Quick start
+
+```bash
+git clone https://github.com/zhujiayi233/data-center-digital-twin.git
+cd data-center-digital-twin
+python -m venv .venv
+.venv\Scripts\activate          # macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+streamlit run app.py            # opens http://localhost:8501
+```
+
+Pre-generated data is included in `data/`. To regenerate it after changing parameters (about 40 s):
+
+```bash
+python build_data.py
+```
+
+## Project structure
 
 ```
 twin/
-  electrical.py   pandapower 2N 供电模型（变压器、UPS、母线槽、柴发、ATS、冷机配电）
-  thermal.py      3 节点 RC 热模型（机房空气 / 机柜结构 / 冷冻水）+ N+1 冷机
-  loads.py        UAE 夏季气温、常规业务 + AI 训练作业负载、秒级 AI 功率振荡
-  forecast.py     日前预测（梯度提升树）：IT 负载 + PUE，含分位数区间与滚动回测
-  scenarios.py    What-if：事件时间线 → 冷机状态 → 热仿真 ↔ 潮流计算
-  sld.py          Plotly 单线图（颜色随负载率 / 带电状态变化）
-build_data.py     生成历史数据、训练模型
-app.py            Streamlit 看板
+  electrical.py   pandapower 2N model (TX, UPS, busway, genset, ATS, chiller feeds)
+  thermal.py      3-node RC thermal model + N+1 chillers with ambient derating
+  loads.py        weather, enterprise + AI-training load, second-level GPU power swings
+  forecast.py     day-ahead IT load / PUE forecast, quantile bands, rolling backtest
+  scenarios.py    what-if: event timeline → chiller states → thermal ↔ load-flow co-simulation
+  sld.py          Plotly single-line diagram coloured by loading / energisation
+build_data.py     generates 61 days of hourly history and trains the forecaster
+app.py            Streamlit dashboard
 ```
 
-<!-- app -->
+## Assumptions and limitations
 
-## 架构
+- All data is synthetic. Parameters follow typical engineering values, not a specific real facility.
+- The thermal model is lumped. It has no hot-aisle / cold-aisle spatial detail, which would need CFD.
+- Chillers share load equally. Part-load efficiency curves are not modelled. CRAH fans and pumps are assumed to be on
+  mechanical UPS (no interruption).
+- UPS battery autonomy is assumed to be sufficient. Protection coordination and short-circuit studies are not included yet.
 
-```
- ┌──────────── 物理层（这里用模拟数据代替） ─────────────┐
- │ 气象（UAE 7–8 月）  IT 负载（常规 + AI 训练作业）      │
- └───────────────┬──────────────────────────────────────┘
-                 ▼
- ┌──────────── 模型层 ────────────────────────────────────┐
- │ 热模型 (RC)  ── 冷机功率 ──▶  电气模型 (pandapower 潮流) │
- │     ▲                              │                   │
- │     └──── IT 发热 / 冷机供电状态 ◀──┘                   │
- │ ML：日前负载预测 → PUE 预测                             │
- └───────────────┬────────────────────────────────────────┘
-                 ▼
- ┌──────────── 应用层（看板） ────────────────────────────┐
- │ 实时状态回放 · AI 波动与储能平滑 · 24h 预测 · What-if    │
- └────────────────────────────────────────────────────────┘
-```
+## Roadmap
 
-**电和热是双向耦合的**：IT 负载决定发热量 → 发热量决定冷机功率 → 冷机功率进入潮流计算；
-反过来，配电故障会让冷机失电 → 冷量下降 → 机房温度上升。What-if 页展示的就是这种联动。
+- [ ] Short-circuit (IEC 60909) and protection-coordination checks with pandapower
+- [ ] Direct liquid cooling for AI racks (part of the heat goes straight into the facility water loop through a CDU)
+- [ ] Calibrate model parameters online from measured data (Modbus / BACnet / Redfish)
+- [ ] Optimise the chilled-water setpoint with MPC or reinforcement learning to reduce PUE
+- [ ] English dashboard UI and public deployment
 
-## 电气模型（2N）
+## Tech stack
 
-| 元件 | 参数 |
-|---|---|
-| 市电 A / B | 11 kV，两路独立 |
-| 变压器 TX-A / TX-B | 11/0.415 kV，2.5 MVA，Uk 6% |
-| UPS-A / UPS-B | 1500 kVA，满载效率约 96%（每路都能单独带 100% IT 负载） |
-| 母线槽 BW | 50 m，2500 A |
-| 柴发 A / B | 2000 kVA，市电失电后约 15 s 合闸 |
-| 机械盘 MECH-A / B | 各有一个 ATS，本路失电后切到另一路 |
-| 冷机 | 3 台 × 800 kW（N+1）；CH-1、CH-3 接在 MECH-A，CH-2 接在 MECH-B |
-
-IT 设备为双电源，A、B 两路各带一半；一路失效后，另一路瞬间带满全部 IT 负载。
-
-## 热模型（RC）
-
-三个热容节点：机房空气（8 MJ/K）、机柜 / 结构（100 MJ/K）、冷冻水（15 m³ ≈ 63 MJ/K）。
-CRAH 把机房温度控制在 22°C 以上；冷机把冷冻水控制在 12°C。冷机冷量和 COP 都随室外温度升高而下降
-（风冷冷机：35°C 时 COP 3.4，每升 1K COP 下降 2.5%、冷量下降 1%）。
-
-## What-if 能回答的问题
-
-- **A 路故障**：B 路变压器、UPS 会不会过载？（不会，UPS-B 约 76%）
-- **A 路故障 + 一台冷机正在检修**：CH-1、CH-3 都在 A 侧，ATS 切换后需要重启（默认 5 分钟），
-  这段时间完全没有冷量，机房温度会升到 28°C 以上。
-  - 把检修的冷机换成 CH-1，或者加 30 m³ 蓄冷罐，或者缩短冷机重启时间，看看结果有什么变化
-  - 这说明：**电气做到了 2N，冷机供电分配和重启时间仍然可能成为短板**
-- **市电 A 停电**：柴发启动期间 UPS 用电池带 A 侧 IT 负载，A 侧冷机要等柴发合闸后再重启
-- **室外 48°C + IT 1400 kW**：冷机降额后，N+1 的冗余还剩多少？
-
-## 主要简化与假设
-
-- UPS 用低阻抗 1:1 变压器加等效损耗负载来表示；电池容量视为足够
-- 热模型是集总参数模型，没有冷热通道的空间分布（空间分布需要 CFD）
-- 冷机按台数均分负荷，没有考虑部分负荷效率曲线；风机和水泵假设由机械 UPS 保障，不间断
-- 负载和气象都是模拟数据；真实项目中这些数据来自 EPMS / BMS / DCIM 和 GPU 遥测
-- 预测用的天气预报 = 实际温度 + 误差；AI 调度计划 = 实际作业 + 时长估计误差
-
-## 可以继续扩展的方向
-
-- 液冷：AI 机柜的部分热量直接进入冷却水回路（CDU）
-- 短路计算与保护配合（pandapower 也支持 IEC 60909 短路计算）
-- 接入真实数据（Modbus / BACnet / Redfish）→ 用量测值在线校准模型参数
-- 用强化学习或 MPC 优化冷冻水设定温度，降低 PUE
+Python · pandapower · NumPy / pandas · scikit-learn · Plotly · Streamlit
