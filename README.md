@@ -40,9 +40,29 @@ All what-if scenarios below use an IT load of 1,100 kW at 44 °C ambient (UAE su
 
 **Insight:** the electrical design is fully 2N, and the IT load never loses power. But both remaining chillers are fed
 from the A-side mechanical board. They need about 5 minutes to restart after the ATS transfer, and the room has **no
-chiller cooling for about 5 minutes**, so it exceeds the ASHRAE recommended inlet limit of 27 °C. In the dashboard you
-can test three fixes: rebalance chiller feeds between A and B, add a chilled-water buffer tank, or specify fast-restart
-chillers.
+chiller cooling for about 5 minutes**, so it exceeds the ASHRAE recommended inlet limit of 27 °C.
+
+**Testing fixes on the twin** (same scenario: A-side failure, CH-2 under maintenance, 1,100 kW, 44 °C):
+
+| Change | Peak room temp | Time above 27 °C | Verdict |
+|---|---|---|---|
+| None (baseline) | 28.5 °C | 11 min | Warning |
+| Add a 10 m³ chilled-water buffer tank | 26.9 °C | 0 min | Safe |
+| Fast-restart chillers, 180 s | 27.1 °C | 2 min | Warning |
+| Fast-restart chillers, 120 s | 26.4 °C | 0 min | Safe |
+| 10 m³ tank + 180 s restart | 26.0 °C | 0 min | Safe |
+| Lower chilled-water setpoint 12 → 10 °C during maintenance | 26.6 °C | 0 min | Safe |
+| Defer AI training during maintenance (IT 900 kW) | 25.6 °C | 0 min | Safe |
+| Pre-cool room air to 20 °C | 28.5 °C | 11 min | No effect |
+| Do the maintenance at night (35 °C outdoor) | 28.0 °C | 7 min | Little effect |
+
+The fixes that work all **store cold water or shorten the time without chillers**. Pre-cooling the room air does not
+help: at 44 °C the CRAH coils are already at their limit, and air stores very little heat. Night-time maintenance
+barely helps either, because the problem is having no running chillers, not their reduced capacity. A sensible design
+answer is a buffer tank plus fast-restart chillers (with chiller controls and chilled-water pumps on UPS), backed by an
+operating procedure that lowers the chilled-water setpoint and defers flexible AI load during maintenance.
+In the dashboard you can reproduce the tank and restart rows with the *Chilled-water buffer tank* and *Chiller restart time* sliders (and the IT-load rows with the IT load slider); the
+setpoint row was run with the same model in code.
 
 **Day-ahead forecast** (7-day rolling backtest; each day is forecast using only the data available before it):
 
