@@ -1,7 +1,7 @@
-pandapower>=2.14
+pandapower>=3.0
 numpy
 pandas
 scipy
-scikit-learn
-plotly
-streamlit
+scikit-learn>=1.4
+plotly>=6.0
+streamlit>=1.68

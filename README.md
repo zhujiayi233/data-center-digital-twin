@@ -5,7 +5,10 @@ It runs a 2N power system in pandapower, a lumped RC thermal model of the data h
 enterprise and AI-training workloads, an ML day-ahead forecast of IT load and PUE, and coupled what-if fault simulations.
 Results are shown in an interactive Streamlit dashboard.
 
-[中文说明 / Chinese README](README.zh-CN.md)
+**Live demo: https://dc-digital-twin.streamlit.app** (no install needed; add `?lang=zh` for Chinese)
+
+[![Open in Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://dc-digital-twin.streamlit.app)
+&nbsp;[中文说明 / Chinese README](README.zh-CN.md)
 
 ![Single-line diagram during an A-side failure: the B side carries the full IT load while the chillers on MECH-A restart](docs/images/sld_failover.png)
 
@@ -201,7 +204,7 @@ app.py            Streamlit dashboard
 - [ ] Calibrate model parameters online from measured data (Modbus / BACnet / Redfish)
 - [ ] Optimise the chilled-water setpoint with MPC or reinforcement learning to reduce PUE
 - [x] Bilingual dashboard (English / Chinese)
-- [ ] Public deployment
+- [x] Public deployment on Streamlit Community Cloud
 
 ## Tech stack
 

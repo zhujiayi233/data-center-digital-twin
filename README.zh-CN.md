@@ -2,6 +2,8 @@
 
 [English README](README.md)
 
+**在线演示：https://dc-digital-twin.streamlit.app?lang=zh**（无需安装，打开即用；去掉 `?lang=zh` 为英文界面）
+
 一个 1.2 MW（IT 设计负载）数据中心的数字孪生原型。电气、热、IT 负载放在同一个模型里联合仿真，
 并用机器学习做日前预测，用 What-if 仿真评估故障影响。
 
