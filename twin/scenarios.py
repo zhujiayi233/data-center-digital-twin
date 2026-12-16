@@ -17,15 +17,18 @@ from .thermal import (AUX_KW, ASHRAE_A1_ALLOWABLE_MAX, ASHRAE_RECOMMENDED_MAX, P
                       ThermalParams, ThermalState, chiller_capacity, chiller_cop, fans_kw,
                       steady_state, step)
 
+# 预设场景（键是与语言无关的代码，显示名称见 i18n.py 的 preset_<键>）
 PRESETS = {
-    "正常运行": dict(path_a_fail=False, utility_a_outage=False, failed_chiller=None),
-    "A 路故障": dict(path_a_fail=True, utility_a_outage=False, failed_chiller=None),
-    "冷机故障（CH-1 跳闸）": dict(path_a_fail=False, utility_a_outage=False, failed_chiller="CH-1",
-                          chiller_fail_mode="event"),
-    "A 路故障 + 冷机停机（CH-2 检修中）": dict(path_a_fail=True, utility_a_outage=False,
-                                    failed_chiller="CH-2", chiller_fail_mode="before"),
-    "市电 A 停电 → 柴发 A 带载": dict(path_a_fail=False, utility_a_outage=True, failed_chiller=None),
+    "normal": dict(path_a_fail=False, utility_a_outage=False, failed_chiller=None),
+    "a_fail": dict(path_a_fail=True, utility_a_outage=False, failed_chiller=None),
+    "chiller_trip": dict(path_a_fail=False, utility_a_outage=False, failed_chiller="CH-1",
+                         chiller_fail_mode="event"),
+    "a_fail_maint": dict(path_a_fail=True, utility_a_outage=False,
+                         failed_chiller="CH-2", chiller_fail_mode="before"),
+    "utility_a": dict(path_a_fail=False, utility_a_outage=True, failed_chiller=None),
 }
+# 冷机状态代码：maint 故障/检修，no_power 失电，restarting 重启中，loading 加载中，running 运行
+CHILLER_DOWN_STATES = ("maint", "no_power", "restarting")
 
 
 @dataclass(frozen=True)
@@ -56,19 +59,19 @@ def _power_back_time(p: WhatIfParams) -> float | None:
 
 
 def chiller_state(p: WhatIfParams, th: ThermalParams, ch: str, t: float) -> tuple[float, str]:
-    """返回 (可用冷量比例 0..1, 状态文字)。"""
+    """返回 (可用冷量比例 0..1, 状态代码)。"""
     if ch == p.failed_chiller and (p.chiller_fail_mode == "before" or t >= p.t_event_s):
-        return 0.0, "故障/检修"
+        return 0.0, "maint"
     back = _power_back_time(p)
     if back is not None and CHILLER_BUS[ch] == "MECH-A" and t >= p.t_event_s:
         if t < back:
-            return 0.0, "失电"
+            return 0.0, "no_power"
         done = back + p.restart_s
         if t < done:
-            return 0.0, "重启中"
+            return 0.0, "restarting"
         frac = min(1.0, (t - done) / th.restart_ramp_s)
-        return frac, ("加载中" if frac < 1 else "运行")
-    return 1.0, "运行"
+        return frac, ("loading" if frac < 1 else "running")
+    return 1.0, "running"
 
 
 def operating_point(p: WhatIfParams, t: float, chiller_kw: dict) -> OperatingPoint:
@@ -94,11 +97,11 @@ def run_whatif(p: WhatIfParams, model: DCElectricalModel | None = None,
     s: ThermalState = steady_state(th, p.it_kw, q_f, p.t_out)
 
     rows, elec_rows, snaps = [], [], {}
-    snap_times = {"事件前": p.t_event_s - 60}
+    snap_times = {"before": p.t_event_s - 60}       # 关键时刻：事件前 / 冷机重启中 / 结束时
     back = _power_back_time(p)
     if back is not None:
-        snap_times["冷机重启中"] = back + p.restart_s / 2
-    snap_times["结束时"] = p.duration_s
+        snap_times["restart"] = back + p.restart_s / 2
+    snap_times["end"] = p.duration_s
     next_elec = 0.0
 
     for t in np.arange(0.0, p.duration_s + p.dt / 2, p.dt):
@@ -140,25 +143,25 @@ def summarize(p: WhatIfParams, th: pd.DataFrame, el: pd.DataFrame) -> dict:
     lmax = {k: float(el[f"ld_{k}"].max()) for k in ("TX-A", "TX-B", "UPS-A", "UPS-B")}
     it_lost = float(p.it_kw - el.it_served_kw.min())
     summ = {
-        "初始机房温度": float(t0),
-        "最高机房温度": float(th.t_air.max()),
-        "最高温度出现在 (min)": float(th.t_min.iloc[th.t_air.idxmax()]),
-        "超过 27°C 时长 (min)": float(len(over27) * dt_min),
-        "超过 32°C 时长 (min)": float((th.t_air >= ASHRAE_A1_ALLOWABLE_MAX).sum() * dt_min),
-        "首次超过 27°C (事件后 min)": (float(over27.t_min.iloc[0] - p.t_event_s / 60)
-                                  if len(over27) and over27.t_min.iloc[0] >= p.t_event_s / 60 else None),
-        "结束时机房温度": float(th.t_air.iloc[-1]),
-        "事件后最少可用冷机": float(after.n_running.min()) if len(after) else None,
-        **{f"{k} 最大负载率 %": v for k, v in lmax.items()},
-        "最低母线电压 pu": float(el.vm_min.min()),
-        "IT 掉电 kW": max(0.0, it_lost),
+        "t_air_initial": float(t0),                                   # 初始机房温度
+        "t_air_max": float(th.t_air.max()),                           # 最高机房温度
+        "t_air_max_at_min": float(th.t_min.iloc[th.t_air.idxmax()]),  # 最高温度出现时刻
+        "min_above_27": float(len(over27) * dt_min),                  # 超过 27°C 的时长
+        "min_above_32": float((th.t_air >= ASHRAE_A1_ALLOWABLE_MAX).sum() * dt_min),
+        "first_27_after_event_min": (float(over27.t_min.iloc[0] - p.t_event_s / 60)
+                                     if len(over27) and over27.t_min.iloc[0] >= p.t_event_s / 60 else None),
+        "t_air_end": float(th.t_air.iloc[-1]),
+        "min_chillers_after_event": float(after.n_running.min()) if len(after) else None,
+        "max_loading": lmax,                                          # 各变压器 / UPS 最大负载率 %
+        "vm_min": float(el.vm_min.min()),                             # 最低母线电压 pu
+        "it_lost_kw": max(0.0, it_lost),                              # IT 掉电 kW
     }
     worst_ld = max(lmax.values())
-    if summ["最高机房温度"] >= ASHRAE_A1_ALLOWABLE_MAX or worst_ld > 100 or summ["IT 掉电 kW"] > 1:
-        verdict = "危险"
-    elif summ["最高机房温度"] >= ASHRAE_RECOMMENDED_MAX or worst_ld > 90 or summ["最低母线电压 pu"] < 0.95:
-        verdict = "告警"
+    if summ["t_air_max"] >= ASHRAE_A1_ALLOWABLE_MAX or worst_ld > 100 or summ["it_lost_kw"] > 1:
+        verdict = "danger"
+    elif summ["t_air_max"] >= ASHRAE_RECOMMENDED_MAX or worst_ld > 90 or summ["vm_min"] < 0.95:
+        verdict = "warning"
     else:
-        verdict = "安全"
-    summ["结论"] = verdict
+        verdict = "safe"
+    summ["verdict"] = verdict                                         # safe 安全 / warning 告警 / danger 危险
     return summ

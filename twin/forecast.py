@@ -86,10 +86,10 @@ def backtest(df: pd.DataFrame, test_days: int = 7) -> tuple[pd.DataFrame, dict]:
         parts.append(pred)
     bt = pd.concat(parts)
     metrics = {
-        "IT 负载 · 模型": _metrics(bt.it_actual, bt.it_pred),
-        "IT 负载 · 朴素基准": _metrics(bt.it_actual, bt.it_naive),
-        "PUE · 模型": _metrics(bt.pue_actual, bt.pue_pred),
-        "PUE · 朴素基准": _metrics(bt.pue_actual, bt.pue_naive),
-        "P10–P90 覆盖率_%": float(((bt.it_actual >= bt.it_p10) & (bt.it_actual <= bt.it_p90)).mean() * 100),
+        "load_model": _metrics(bt.it_actual, bt.it_pred),     # IT 负载 · 模型
+        "load_naive": _metrics(bt.it_actual, bt.it_naive),    # IT 负载 · 朴素基准
+        "pue_model": _metrics(bt.pue_actual, bt.pue_pred),    # PUE · 模型
+        "pue_naive": _metrics(bt.pue_actual, bt.pue_naive),   # PUE · 朴素基准
+        "p10_p90_coverage_pct": float(((bt.it_actual >= bt.it_p10) & (bt.it_actual <= bt.it_p90)).mean() * 100),
     }
     return bt, metrics

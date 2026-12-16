@@ -62,8 +62,8 @@ scheduling) is connected to facility-side data (power and cooling).
 |---|---|
 | ![Forecast](docs/images/forecast.png) | ![Load](docs/images/load.png) |
 
-The dashboard UI is currently in Chinese. Tabs can be opened directly with a URL parameter, for example `?tab=whatif`
-(`live`, `load`, `forecast`, `whatif`, `about`).
+The dashboard is bilingual: English by default, with a toggle to switch to Chinese (中文). URL parameters open a
+specific view directly: `?tab=whatif` (`live`, `load`, `forecast`, `whatif`, `about`) and `?lang=zh`.
 
 ## Architecture
 
@@ -95,6 +95,8 @@ flowchart LR
     T --> D3
     E --> D3
 ```
+
+<!-- app -->
 
 ## Models
 
@@ -198,7 +200,8 @@ app.py            Streamlit dashboard
 - [ ] Direct liquid cooling for AI racks (part of the heat goes straight into the facility water loop through a CDU)
 - [ ] Calibrate model parameters online from measured data (Modbus / BACnet / Redfish)
 - [ ] Optimise the chilled-water setpoint with MPC or reinforcement learning to reduce PUE
-- [ ] English dashboard UI and public deployment
+- [x] Bilingual dashboard (English / Chinese)
+- [ ] Public deployment
 
 ## Tech stack
 
